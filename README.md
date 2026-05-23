@@ -62,7 +62,7 @@ source .venv/bin/activate
  Install Dependencies
 
 ```bash
-uv pip install fastapi uvicorn pypdf numpy pydantic-settings python-multipart openai redis python-dotenv
+uv pip install fastapi uvicorn pypdf numpy pydantic-settings python-multipart openai redis python-dotenv chromadb
 ```
  Configure Environment Variables
 
