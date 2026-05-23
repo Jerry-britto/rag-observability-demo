@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import redis as redis_lib
 from openai import AsyncOpenAI
+import chromadb
+from chromadb.config import Settings as ChromaSettings
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,7 +24,10 @@ class Settings(BaseSettings):
 
 _settings: Settings | None = None
 _redis: redis_lib.Redis | None = None
+
 _openai: AsyncOpenAI | None = None
+_chroma_client = None
+_chroma_collection = None
 
 
 def get_settings() -> Settings:
@@ -47,3 +52,11 @@ def get_openai() -> AsyncOpenAI:
             api_key=get_settings().google_api_key.get_secret_value()
         )
     return _openai
+
+
+def get_chroma_client(persist_directory: str = ".chroma_db"):
+    global _chroma_client, _chroma_collection
+    if _chroma_client is None:
+        _chroma_client = chromadb.Client(ChromaSettings(persist_directory=persist_directory))
+        _chroma_collection = _chroma_client.get_or_create_collection("rag_chunks")
+    return _chroma_client, _chroma_collection

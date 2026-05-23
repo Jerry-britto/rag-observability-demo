@@ -10,7 +10,7 @@ import numpy as np
 import pypdf
 from fastapi import HTTPException
 
-from .config import get_openai, get_redis, get_settings
+from .config import get_openai, get_redis, get_settings, get_chroma_client
 
 # ── Key pattern constants ─────────────────────────────────────────────────────
 # Students see exactly which Redis command writes which key.
@@ -100,7 +100,7 @@ async def ingest_pdf(file_bytes: bytes, filename: str) -> dict:
         resp = await client.embeddings.create(model=s.embedding_model, input=batch)
         all_embeddings.extend([item.embedding for item in resp.data])
 
-    # Store each chunk as rag:doc:{sha256} HSET — NO expire (TTL=-1, the bug)
+    # Store each chunk as rag:doc:{sha256} HSET with TTL (30 days)
     pipe = r.pipeline(transaction=False)
     keys_written = []
     for idx, (chunk, vec) in enumerate(zip(chunks, all_embeddings)):
@@ -115,8 +115,12 @@ async def ingest_pdf(file_bytes: bytes, filename: str) -> dict:
                 "chunk_size": str(len(chunk)),
             },
         )
+        pipe.expire(key, 60 * 60 * 24 * 30)  # 30 days TTL
         keys_written.append(key)
     pipe.execute()
+
+    # Store in ChromaDB
+    chroma_add_chunks(chunks, all_embeddings, filename)
 
     return {
         "chunks_stored": len(chunks),
@@ -153,8 +157,9 @@ async def semantic_cache_lookup(query_embedding: list[float]) -> str | None:
 def store_cache_entry(query: str, query_embedding: list[float], response: str, model: str) -> None:
     """Write semantic_cache:{md5} HSET — NO expire (Feature 2 TTL bug)."""
     r = get_redis()
+    key = cache_key(query)
     r.hset(
-        cache_key(query),
+        key,
         mapping={
             "query": query,
             "embedding": json.dumps(query_embedding),
@@ -163,27 +168,28 @@ def store_cache_entry(query: str, query_embedding: list[float], response: str, m
             "model": model,
         },
     )
+    r.expire(key, 60 * 60 * 24 * 7)  # 7 days TTL for semantic cache
 
 
 # ── Retrieval ─────────────────────────────────────────────────────────────────
 
 
 def retrieve_docs(query_embedding: list[float], top_k: int = 3) -> list[str]:
-    """SCAN rag:doc:* → HGETALL each → cosine similarity → top-k chunks.
-    HGETALL on large keys is Feature 5: the Redis latency bottleneck.
-    """
-    r = get_redis()
-    scores: list[tuple[float, str]] = []
-
-    for key in r.scan_iter("rag:doc:*"):
-        entry = r.hgetall(key)  # ← HGETALL on 17-19KB key (Feature 5)
-        if not entry.get("embedding"):
-            continue
-        sim = cosine_similarity(query_embedding, json.loads(entry["embedding"]))
-        scores.append((sim, entry.get("content", "")))
-
-    scores.sort(key=lambda x: x[0], reverse=True)
-    return [content for _, content in scores[:top_k]]
+    # Prefer ChromaDB for vector search
+    try:
+        return chroma_query(query_embedding, top_k)
+    except Exception:
+        # fallback to Redis if ChromaDB is unavailable
+        r = get_redis()
+        scores: list[tuple[float, str]] = []
+        for key in r.scan_iter("rag:doc:*"):
+            entry = r.hgetall(key)
+            if not entry.get("embedding"):
+                continue
+            sim = cosine_similarity(query_embedding, json.loads(entry["embedding"]))
+            scores.append((sim, entry.get("content", "")))
+        scores.sort(key=lambda x: x[0], reverse=True)
+        return [content for _, content in scores[:top_k]]
 
 
 # ── Session memory ────────────────────────────────────────────────────────────
@@ -195,6 +201,7 @@ def store_session_message(session_id: str, role: str, content: str) -> None:
     key = session_key(session_id)
     idx = r.hlen(key)
     r.hset(key, f"msg_{idx}", json.dumps({"role": role, "content": content}))
+    r.expire(key, 60 * 60 * 24 * 2)  # 2 days TTL for session memory
 
 
 # ── Full RAG pipeline ─────────────────────────────────────────────────────────
@@ -254,3 +261,22 @@ async def query_rag(query: str, user_id: str, session_id: str) -> dict:
         "docs_used": len(docs),
         "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
     }
+
+
+# ── ChromaDB Integration utilities ──────────────────────────────────────────────────────
+
+def chroma_add_chunks(chunks: list[str], embeddings: list[list[float]], filename: str):
+    _, collection = get_chroma_client()
+    ids = [f"{filename}_{i}" for i in range(len(chunks))]
+    collection.add(
+        documents=chunks,
+        embeddings=embeddings,
+        ids=ids,
+        metadatas=[{"source": filename, "chunk_idx": i} for i in range(len(chunks))],
+    )
+
+def chroma_query(query_embedding: list[float], top_k: int = 3):
+    _, collection = get_chroma_client()
+    results = collection.query(query_embeddings=[query_embedding], n_results=top_k)
+    # Return the top-k documents
+    return results["documents"][0] if results["documents"] else []
