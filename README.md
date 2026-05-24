@@ -1,4 +1,4 @@
-# Minimal RAG Pipeline with Caching and BetterDB Observability
+# Optimized RAG Pipeline with Caching and BetterDB Observability
 
 ## Description
 
@@ -62,7 +62,7 @@ source .venv/bin/activate
  Install Dependencies
 
 ```bash
-uv pip install fastapi uvicorn pypdf numpy pydantic-settings python-multipart openai redis python-dotenv chromadb
+uv pip install fastapi uvicorn pypdf numpy pydantic-settings python-multipart openai redis python-dotenv chromadb streamlit
 ```
  Configure Environment Variables
 
@@ -111,7 +111,7 @@ docker run -d \
   -e VALKEY_PORT=6379 \
   -e BETTERDB_CLOUD_URL=wss://betterdb-test1.app.betterdb.com/agent/ws \
   -e BETTERDB_TOKEN=<your_betterdb_agent_token> \
-  betterdb/agent:latest
+  betterdb/agent:1.4.0
 ```
 
 > **Linux Users:**
@@ -174,4 +174,36 @@ You can now ask some questions regarding your overall caching performance. Some 
 "Show me any anomalies detected"
 "Show the complete incident timeline"
 ```
+
+---
+
+## Streamlit Interface (No-Code UI)
+
+You can use a simple Streamlit web interface to interact with the RAG pipeline without writing any code or using curl commands.
+
+### 1. Install Streamlit (if not already installed)
+
+```
+pip install streamlit
+```
+
+### 2. Run the Streamlit App
+
+```
+streamlit run streamlit_app.py
+```
+
+### 3. Usage
+- **Ingest PDFs:** Upload a PDF from the sidebar to ingest it into the RAG system.
+- **Ask Questions:** Enter your question and session/user info in the main panel and get answers instantly.
+- **Stats & Health:** Use the sidebar buttons to check backend stats and health.
+
+The Streamlit app will connect to your FastAPI backend (default: `http://localhost:8000`).
+
+> You can change the backend URL by setting the `RAG_BACKEND_URL` environment variable before running Streamlit:
+> 
+> ```bash
+> export RAG_BACKEND_URL=http://your-backend-host:8000
+> streamlit run streamlit_app.py
+> ```
 

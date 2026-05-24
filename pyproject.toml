@@ -25,6 +25,7 @@ dependencies = [
     "pydantic-settings>=2.8.0",
     "python-multipart>=0.0.9",
     "chromadb>=1.5.9",
+    "streamlit>=1.57.0",
 ]
 
 [tool.ruff]
